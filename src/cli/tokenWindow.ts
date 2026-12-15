@@ -8,10 +8,22 @@ export interface TokenWindow {
   readonly truncated: boolean;
 }
 
-// tokenx 1.3.0 uses this split expression before estimating and slicing.
-// Its public API does not expose the segments, so retain the same boundaries
-// here while mapping both ends of each segment to a disjoint text range.
-const TOKEN_SPLIT_PATTERN = /(\s+|[.,!?;(){}[\]<>:/\\|@#$%^&*+=`~_-]+)/;
+// Match tokenx 1.3.0's split boundaries without materializing a segment
+// array. Only whitespace, punctuation and ASCII have simple fixed costs.
+// Delegate language-specific and code-point counting to tokenx.
+const punctuation = /[.,!?;(){}[\]<>:/\\|@#$%^&*+=`~_-]/.source;
+const segments = new RegExp(
+  `(\\s+)|(${punctuation}+)|[^\\s${punctuation.slice(1, -1)}]+`,
+  "g",
+);
+
+const wordTokens = (word: string): number => {
+  if (/^\p{ASCII}+$/u.test(word))
+    return word.length <= 6 || /^\d+$/.test(word)
+      ? 1
+      : Math.ceil(word.length / 6);
+  return estimateTokenCount(word);
+};
 
 const codePointSafeBoundary = (text: string, offset: number): number =>
   offset > 0 &&
@@ -39,51 +51,43 @@ export const sliceTextByTokenWindow = (
   offset: number,
   limit: number | undefined,
 ): TokenWindow => {
-  const total = estimateTokenCount(text);
-  const end = limit === undefined ? total : offset + limit;
+  const end = limit === undefined ? Infinity : offset + limit;
+  let total = 0;
+  let startChar = 0;
+  let endChar = text.length;
+  for (const match of text.matchAll(segments)) {
+    if (match[1] !== undefined) continue;
+    const segment = match[0];
+    const count =
+      match[2] === undefined
+        ? wordTokens(segment)
+        : segment.length <= 3
+          ? 1
+          : Math.ceil(segment.length / 2);
+    const next = total + count;
+    // A cut at a segment end leaves following whitespace on the next
+    // page. The final page also owns all trailing whitespace.
+    if (total < offset && offset <= next)
+      startChar = match.index + segmentBoundary(segment, offset - total, count);
+    if (total < end && end <= next)
+      endChar = match.index + segmentBoundary(segment, end - total, count);
+    total = next;
+  }
   if (offset === 0 && end >= total)
     return { text, total, start: 0, end: total, truncated: false };
 
   const actualEnd = Math.min(end, total);
-  if (offset >= actualEnd)
-    return {
-      text: "",
-      total,
-      start: actualEnd,
-      end: actualEnd,
-      truncated: true,
-    };
-
-  const parts: string[] = [];
-  let tokenPosition = 0;
-  for (const segment of text.split(TOKEN_SPLIT_PATTERN).filter(Boolean)) {
-    if (tokenPosition >= actualEnd && actualEnd < total) break;
-    const tokenCount = estimateTokenCount(segment);
-    if (tokenCount === 0) {
-      if (
-        tokenPosition >= offset &&
-        (tokenPosition < actualEnd || actualEnd === total)
-      )
-        parts.push(segment);
-      continue;
-    }
-
-    const segmentEnd = tokenPosition + tokenCount;
-    if (tokenPosition < actualEnd && segmentEnd > offset) {
-      const localStart = Math.max(0, offset - tokenPosition);
-      const localEnd = Math.min(tokenCount, actualEnd - tokenPosition);
-      const charStart = segmentBoundary(segment, localStart, tokenCount);
-      const charEnd = segmentBoundary(segment, localEnd, tokenCount);
-      parts.push(segment.slice(charStart, charEnd));
-    }
-    tokenPosition = segmentEnd;
-  }
-
   return {
-    text: parts.join(""),
+    text:
+      offset >= actualEnd
+        ? ""
+        : text.slice(startChar, end >= total ? text.length : endChar),
     total,
-    start: offset,
+    start: Math.min(offset, actualEnd),
     end: actualEnd,
     truncated: true,
   };
 };
+
+export const countTextTokens = (text: string): number =>
+  sliceTextByTokenWindow(text, 0, undefined).total;

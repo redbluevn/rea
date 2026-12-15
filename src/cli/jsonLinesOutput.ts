@@ -1,8 +1,8 @@
 import { constants } from "node:buffer";
 import type { Writable } from "node:stream";
 import type { Filter } from "incur";
-import { estimateTokenCount } from "tokenx";
 
+import { countTextTokens } from "./tokenWindow.js";
 import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
 import {
   projectAnalysisError,
@@ -102,7 +102,7 @@ export const writeCliJsonLines = async (
         }
         // Newlines split tokenx segments, so summing complete lines is
         // identical to estimating the emitted stream, with one-line memory.
-        count += estimateTokenCount([...jsonLineParts(record)].join(""));
+        count += countTextTokens([...jsonLineParts(record)].join(""));
       }
       if (error !== undefined)
         await writeJsonOutput(

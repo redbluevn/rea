@@ -2,7 +2,6 @@ import { constants } from "node:buffer";
 import type { Writable } from "node:stream";
 
 import { Filter } from "incur";
-import { estimateTokenCount } from "tokenx";
 
 import { analysisErrorProjectionSchema } from "../contracts/errorSchemas.js";
 import type { ParsedCliOutputArguments } from "../cliOutput.js";
@@ -19,7 +18,7 @@ import {
   AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../domain/result.js";
-import { sliceTextByTokenWindow } from "./tokenWindow.js";
+import { countTextTokens, sliceTextByTokenWindow } from "./tokenWindow.js";
 import {
   projectAnalysisError,
   type AnalysisErrorProjection,
@@ -325,7 +324,7 @@ export const createCliResultOutput = (
             if (options.tokenCount)
               await writeOutputText(
                 destination,
-                `${estimateTokenCount(parts.join(""))}\n`,
+                `${countTextTokens(parts.join(""))}\n`,
               );
             else if (sdkDocumentControls && options.tokenWindow) {
               const text = parts.join("");
@@ -640,7 +639,7 @@ export const createCliResultOutput = (
         ? {}
         : filtered;
     if (options.tokenCount) {
-      // Incur/tokenx materialize JSON. Measure its UTF-16 expansion before
+      // Counting materializes JSON. Measure its UTF-16 expansion before
       // allowing that allocation, independently of UTF-8 bytes. Other formats
       // retain Incur's materializing behavior.
       const tokenValue = document;
@@ -664,7 +663,7 @@ export const createCliResultOutput = (
         let formatted: string;
         if (format === "json") {
           // Reuse the writer's exact representation after its capacity admission.
-          // tokenx requires one string; retain only this bounded formatted value.
+          // A token segment can span several writer parts.
           formatted = "";
           for (const part of jsonOutputParts(
             tokenValue,
@@ -673,7 +672,7 @@ export const createCliResultOutput = (
           ))
             formatted += part;
         } else formatted = formatCliOutput(tokenValue, format);
-        const count = estimateTokenCount(formatted);
+        const count = countTextTokens(formatted);
         handled = true;
         try {
           await writeOutputText(destination, `${count}\n`);
